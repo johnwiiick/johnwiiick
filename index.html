@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>时刻</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+    overflow: hidden;
+    background: #000;
+  }
+
+  canvas {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+  }
+
+  /* 文字层 */
+  .content {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .time {
+    font-size: clamp(72px, 11vw, 150px);
+    font-weight: 200;
+    letter-spacing: -3px;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+    line-height: 1;
+    text-shadow:
+      0 0 10px rgba(255,255,255,0.15),
+      0 0 40px rgba(0,0,0,0.2);
+  }
+
+  .seconds {
+    font-size: 0.36em;
+    font-weight: 300;
+    letter-spacing: -1px;
+    opacity: 0.55;
+    vertical-align: super;
+    margin-left: 2px;
+    text-shadow: none;
+  }
+
+  .date {
+    font-size: clamp(15px, 2.2vw, 24px);
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.75);
+    letter-spacing: 2px;
+  }
+
+  .greeting {
+    font-size: clamp(13px, 1.8vw, 19px);
+    font-weight: 300;
+    color: rgba(255, 255, 255, 0.5);
+    letter-spacing: 3px;
+  }
+
+  @media (max-width: 600px) {
+    .time {
+      font-size: 60px;
+      letter-spacing: -1px;
+    }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<div class="content">
+  <div class="time" id="timeDisplay">00:00<span class="seconds" id="secondsDisplay">00</span></div>
+  <div class="date" id="dateDisplay"></div>
+  <div class="greeting" id="greetingDisplay"></div>
+</div>
+
+<script>
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W, H;
+
+  function resize() {
+    W = canvas.width = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // 每一帧都绘制全屏渐变场，用正弦波让色块流动
+  function draw(timestamp) {
+    const t = timestamp * 0.001;
+    const now = new Date();
+    const h = now.getHours();
+
+    // 计算当前和目标配色 — 平滑插值
+    const schemes = [
+      { r: 20, g: 10, b: 55 },   // 0  深夜
+      { r: 15, g: 8, b: 40 },    // 1
+      { r: 10, g: 5, b: 35 },    // 2
+      { r: 18, g: 10, b: 45 },   // 3
+      { r: 25, g: 15, b: 60 },   // 4
+      { r: 120, g: 60, b: 130 }, // 5  破晓
+      { r: 200, g: 130, b: 80 }, // 6
+      { r: 150, g: 200, b: 240 },// 7  清晨
+      { r: 130, g: 210, b: 230 },// 8
+      { r: 100, g: 190, b: 225 },// 9
+      { r: 70, g: 180, b: 240 }, // 10 正午
+      { r: 60, g: 200, b: 220 }, // 11
+      { r: 50, g: 210, b: 200 }, // 12
+      { r: 55, g: 200, b: 190 }, // 13
+      { r: 220, g: 160, b: 60 }, // 14 下午
+      { r: 240, g: 140, b: 50 }, // 15
+      { r: 250, g: 120, b: 40 }, // 16
+      { r: 230, g: 90, b: 45 },  // 17 傍晚
+      { r: 210, g: 70, b: 100 }, // 18
+      { r: 50, g: 40, b: 100 },  // 19 夜晚
+      { r: 35, g: 30, b: 80 },   // 20
+      { r: 25, g: 20, b: 65 },   // 21
+      { r: 20, g: 15, b: 50 },   // 22
+      { r: 18, g: 12, b: 45 },   // 23
+    ];
+
+    // 当前小时在24h中的位置 0-23，用分钟+秒来插值实现平滑过渡
+    const minFrac = (now.getMinutes() * 60 + now.getSeconds()) / 3600;
+    const idx = h;
+    const nextIdx = (h + 1) % 24;
+    const cur = schemes[idx];
+    const nxt = schemes[nextIdx];
+
+    const lerp = (a, b, f) => a + (b - a) * f;
+    const baseR = lerp(cur.r, nxt.r, minFrac);
+    const baseG = lerp(cur.g, nxt.g, minFrac);
+    const baseB = lerp(cur.b, nxt.b, minFrac);
+
+    // 生成全屏像素流场 — 用多个正弦波叠加产生流动色带
+    const imgData = ctx.createImageData(W, H);
+    const data = imgData.data;
+
+    for (let y = 0; y < H; y += 2) {
+      for (let x = 0; x < W; x += 2) {
+        const nx = x / W;
+        const ny = y / H;
+
+        // 多层正弦波叠加 —— 产生流动的带状纹理
+        const wave1 = Math.sin(nx * 8 + t * 0.4) * Math.cos(ny * 6 - t * 0.3) * 0.5;
+        const wave2 = Math.sin(nx * 5 - ny * 4 + t * 0.25) * Math.cos(ny * 7 + t * 0.35) * 0.4;
+        const wave3 = Math.cos(nx * 3 + ny * 3 + t * 0.2) * Math.sin(nx * 6 - t * 0.15) * 0.35;
+        const wave4 = Math.sin(nx * 10 - ny * 8 + t * 0.5) * Math.cos(ny * 9 + t * 0.45) * 0.3;
+
+        // 慢速大波浪，制造大的色彩区域
+        const largeWave1 = Math.sin(nx * 2.5 + t * 0.1) * Math.cos(ny * 2 + t * 0.08) * 0.6;
+        const largeWave2 = Math.cos(nx * 1.8 - ny * 2.2 + t * 0.07) * Math.sin(ny * 3 + t * 0.12) * 0.5;
+
+        const mix = wave1 + wave2 + wave3 + wave4 + largeWave1 + largeWave2;
+
+        // 色彩偏移 —— 不同波对RGB分别偏移
+        const rShift = Math.sin(nx * 6 + t * 0.35) * Math.cos(ny * 5 + t * 0.28) * 60;
+        const gShift = Math.cos(nx * 5.5 - t * 0.32) * Math.sin(ny * 6.5 + t * 0.3) * 50;
+        const bShift = Math.sin(nx * 5 + ny * 4 + t * 0.38) * Math.cos(nx * 4 - t * 0.25) * 55;
+
+        // 以基准色为中心，用流动值偏移
+        let r = baseR + rShift * (0.5 + mix * 0.5);
+        let g = baseG + gShift * (0.5 + mix * 0.5);
+        let b = baseB + bShift * (0.5 + mix * 0.5);
+
+        // 钳制
+        r = Math.max(0, Math.min(255, r));
+        g = Math.max(0, Math.min(255, g));
+        b = Math.max(0, Math.min(255, b));
+
+        // 填充 2x2 像素块（性能优化）
+        const idx4 = (y * W + x) * 4;
+        for (let dy = 0; dy < 2 && y + dy < H; dy++) {
+          for (let dx = 0; dx < 2 && x + dx < W; dx++) {
+            const offset = idx4 + (dy * W + dx) * 4;
+            data[offset] = r;
+            data[offset + 1] = g;
+            data[offset + 2] = b;
+            data[offset + 3] = 255;
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    requestAnimationFrame(draw);
+  }
+
+  function updateClock() {
+    const now = new Date();
+    const h = now.getHours();
+    const m = now.getMinutes();
+    const s = now.getSeconds();
+
+    const timeStr = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+    const secStr = String(s).padStart(2,'0');
+
+    const days = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
+    const dateStr = `${now.getFullYear()}年${now.getMonth()+1}月${now.getDate()}日 ${days[now.getDay()]}`;
+
+    const greetings = [
+      '夜深了','夜深了','夜深了','夜深了','夜深了',
+      '早安','早安',
+      '早上好','早上好','早上好',
+      '上午好','上午好','上午好','上午好',
+      '下午好','下午好','下午好',
+      '傍晚好','傍晚好',
+      '晚上好','晚上好','晚上好','晚上好','晚上好'
+    ];
+
+    document.getElementById('timeDisplay').innerHTML = `${timeStr}<span class="seconds">${secStr}</span>`;
+    document.getElementById('dateDisplay').textContent = dateStr;
+    document.getElementById('greetingDisplay').textContent = greetings[h];
+  }
+
+  updateClock();
+  setInterval(updateClock, 1000);
+  requestAnimationFrame(draw);
+</script>
+</body>
+</html>
